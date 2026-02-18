@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+
+# Data (local state)
+backend/data/leads.db
+backend/data/context.md
+backend/data/strategy.json
+backend/data/archive.json
+
+# Environment
+backend/.env
+.env
+.env.production
+
+# Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
