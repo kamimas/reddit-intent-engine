@@ -21,10 +21,12 @@ from pathlib import Path
 from typing import Optional
 
 from backend.intent.models import (
+    AccountPhase,
     BusinessContext,
     Lead,
     LeadStatus,
     MonitorRun,
+    RedditAccount,
     RunStatus,
 )
 
@@ -102,6 +104,25 @@ class LeadStore:
                     value TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS accounts (
+                    id TEXT PRIMARY KEY,
+                    username TEXT UNIQUE NOT NULL,
+                    phase TEXT DEFAULT 'warmup',
+                    created_at TEXT NOT NULL,
+                    karma INTEGER DEFAULT 0,
+                    account_age_days INTEGER DEFAULT 0,
+                    karma_updated_at TEXT,
+                    warmup_comments INTEGER DEFAULT 0,
+                    promotional_comments INTEGER DEFAULT 0,
+                    total_comments INTEGER DEFAULT 0,
+                    last_active_at TEXT,
+                    ban_warning INTEGER DEFAULT 0,
+                    banned INTEGER DEFAULT 0,
+                    banned_at TEXT,
+                    ban_reason TEXT DEFAULT '',
+                    notes TEXT DEFAULT ''
+                );
             """)
             conn.commit()
         finally:
@@ -117,6 +138,7 @@ class LeadStore:
                 "ALTER TABLE leads ADD COLUMN comment_replies INTEGER DEFAULT 0",
                 "ALTER TABLE leads ADD COLUMN comment_tracked_at TEXT DEFAULT ''",
                 "ALTER TABLE leads ADD COLUMN is_gold INTEGER DEFAULT 0",
+                "ALTER TABLE leads ADD COLUMN warmup_comment TEXT DEFAULT ''",
             ]
             for sql in migrations:
                 try:
@@ -138,15 +160,15 @@ class LeadStore:
                    (id, post_id, post_url, post_title, post_content, subreddit,
                     author, reddit_score, created_utc, num_comments,
                     intent_score, intent_type, intent_reasoning, matched_problems,
-                    draft_comment, status, found_at, found_by_query, monitor_run_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    draft_comment, warmup_comment, status, found_at, found_by_query, monitor_run_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     lead.id, lead.post_id, lead.post_url, lead.post_title,
                     lead.post_content[:500], lead.subreddit, lead.author,
                     lead.reddit_score, lead.created_utc, lead.num_comments,
                     lead.intent_score, lead.intent_type.value, lead.intent_reasoning,
                     json.dumps(lead.matched_problems),
-                    lead.draft_comment, lead.status.value, lead.found_at,
+                    lead.draft_comment, lead.warmup_comment, lead.status.value, lead.found_at,
                     lead.found_by_query, lead.monitor_run_id,
                 ),
             )
@@ -191,7 +213,7 @@ class LeadStore:
                 query += " AND intent_score >= ?"
                 params.append(min_score)
 
-            query += " ORDER BY found_at DESC LIMIT ? OFFSET ?"
+            query += " ORDER BY intent_score DESC LIMIT ? OFFSET ?"
             params.extend([limit, offset])
 
             rows = conn.execute(query, params).fetchall()
@@ -219,6 +241,19 @@ class LeadStore:
             cursor = conn.execute(
                 "UPDATE leads SET draft_comment = ? WHERE id = ?",
                 (draft_comment, lead_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+        finally:
+            conn.close()
+
+    def update_lead_warmup_comment(self, lead_id: str, warmup_comment: str) -> bool:
+        """Update a lead's warmup comment. Returns False if not found."""
+        conn = self._get_conn()
+        try:
+            cursor = conn.execute(
+                "UPDATE leads SET warmup_comment = ? WHERE id = ?",
+                (warmup_comment, lead_id),
             )
             conn.commit()
             return cursor.rowcount > 0
@@ -279,6 +314,7 @@ class LeadStore:
             intent_reasoning=row["intent_reasoning"],
             matched_problems=json.loads(row["matched_problems"]),
             draft_comment=row["draft_comment"],
+            warmup_comment=row["warmup_comment"] if "warmup_comment" in keys else "",
             status=row["status"],
             found_at=row["found_at"],
             found_by_query=row["found_by_query"],
@@ -531,5 +567,104 @@ class LeadStore:
                 (limit,),
             ).fetchall()
             return [self._row_to_lead(row) for row in rows]
+        finally:
+            conn.close()
+
+    # ─── Account Management ───────────────────────────────────────────────────
+
+    def save_account(self, account: RedditAccount) -> bool:
+        """Save or update a Reddit account. Returns True if new, False if updated."""
+        conn = self._get_conn()
+        try:
+            cursor = conn.execute(
+                """INSERT OR REPLACE INTO accounts
+                   (id, username, phase, created_at, karma, account_age_days,
+                    karma_updated_at, warmup_comments, promotional_comments,
+                    total_comments, last_active_at, ban_warning, banned,
+                    banned_at, ban_reason, notes)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    account.id, account.username, account.phase.value,
+                    account.created_at, account.karma, account.account_age_days,
+                    account.karma_updated_at, account.warmup_comments,
+                    account.promotional_comments, account.total_comments,
+                    account.last_active_at, int(account.ban_warning),
+                    int(account.banned), account.banned_at,
+                    account.ban_reason, account.notes,
+                ),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+        finally:
+            conn.close()
+
+    def get_account(self, username: str) -> Optional[RedditAccount]:
+        """Get account by username."""
+        conn = self._get_conn()
+        try:
+            row = conn.execute(
+                "SELECT * FROM accounts WHERE username = ?", (username,)
+            ).fetchone()
+            if not row:
+                return None
+            return RedditAccount(
+                id=row["id"], username=row["username"],
+                phase=AccountPhase(row["phase"]), created_at=row["created_at"],
+                karma=row["karma"], account_age_days=row["account_age_days"],
+                karma_updated_at=row["karma_updated_at"],
+                warmup_comments=row["warmup_comments"],
+                promotional_comments=row["promotional_comments"],
+                total_comments=row["total_comments"],
+                last_active_at=row["last_active_at"],
+                ban_warning=bool(row["ban_warning"]), banned=bool(row["banned"]),
+                banned_at=row["banned_at"], ban_reason=row["ban_reason"],
+                notes=row["notes"],
+            )
+        finally:
+            conn.close()
+
+    def list_accounts(self) -> list[RedditAccount]:
+        """List all tracked accounts."""
+        conn = self._get_conn()
+        try:
+            rows = conn.execute("SELECT * FROM accounts ORDER BY created_at").fetchall()
+            return [
+                RedditAccount(
+                    id=r["id"], username=r["username"],
+                    phase=AccountPhase(r["phase"]), created_at=r["created_at"],
+                    karma=r["karma"], account_age_days=r["account_age_days"],
+                    karma_updated_at=r["karma_updated_at"],
+                    warmup_comments=r["warmup_comments"],
+                    promotional_comments=r["promotional_comments"],
+                    total_comments=r["total_comments"],
+                    last_active_at=r["last_active_at"],
+                    ban_warning=bool(r["ban_warning"]), banned=bool(r["banned"]),
+                    banned_at=r["banned_at"], ban_reason=r["ban_reason"],
+                    notes=r["notes"],
+                )
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def increment_account_activity(
+        self, username: str, promotional: bool = False
+    ) -> None:
+        """Record a comment posted from this account."""
+        conn = self._get_conn()
+        try:
+            now = datetime.now(timezone.utc).isoformat()
+            promo_inc = 1 if promotional else 0
+            warmup_inc = 0 if promotional else 1
+            conn.execute(
+                """UPDATE accounts SET
+                   total_comments = total_comments + 1,
+                   warmup_comments = warmup_comments + ?,
+                   promotional_comments = promotional_comments + ?,
+                   last_active_at = ?
+                   WHERE username = ?""",
+                (warmup_inc, promo_inc, now, username),
+            )
+            conn.commit()
         finally:
             conn.close()

@@ -66,11 +66,15 @@ export function LeadCard({
   const [feedback, setFeedback] = useState("");
   const [refining, setRefining] = useState(false);
   const [currentDraft, setCurrentDraft] = useState(lead.draft_comment);
+  const [currentWarmup, setCurrentWarmup] = useState(lead.warmup_comment || "");
+  const [commentTab, setCommentTab] = useState<"promo" | "warmup">("warmup");
 
   const colors = scoreColor(lead.intent_score);
 
+  const activeComment = commentTab === "promo" ? currentDraft : currentWarmup;
+
   const copyDraft = async () => {
-    const text = editing ? editedComment : lead.draft_comment;
+    const text = editing ? editedComment : activeComment;
     await navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -89,9 +93,15 @@ export function LeadCard({
   const handleSaveComment = async () => {
     setSaving(true);
     try {
-      await updateLead(lead.id, { draft_comment: editedComment });
-      lead.draft_comment = editedComment;
-      setCurrentDraft(editedComment);
+      if (commentTab === "promo") {
+        await updateLead(lead.id, { draft_comment: editedComment });
+        lead.draft_comment = editedComment;
+        setCurrentDraft(editedComment);
+      } else {
+        await updateLead(lead.id, { warmup_comment: editedComment });
+        lead.warmup_comment = editedComment;
+        setCurrentWarmup(editedComment);
+      }
       setEditing(false);
     } finally {
       setSaving(false);
@@ -113,7 +123,7 @@ export function LeadCard({
   };
 
   const handleApproveCopy = async () => {
-    await navigator.clipboard.writeText(currentDraft);
+    await navigator.clipboard.writeText(activeComment);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
     setUpdating(true);
@@ -193,13 +203,13 @@ export function LeadCard({
             </p>
 
             {/* Draft comment toggle */}
-            {lead.draft_comment && (
+            {(lead.draft_comment || currentWarmup) && (
               <button
                 onClick={() => setShowComment(!showComment)}
                 className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
-                <span>{showComment ? "Hide" : "Show"} draft comment</span>
+                <span>{showComment ? "Hide" : "Show"} draft comments</span>
                 {showComment ? (
                   <ChevronUp className="h-3 w-3" />
                 ) : (
@@ -208,9 +218,34 @@ export function LeadCard({
               </button>
             )}
 
-            {/* Expandable draft comment */}
-            {showComment && lead.draft_comment && (
+            {/* Expandable draft comments with tabs */}
+            {showComment && (lead.draft_comment || currentWarmup) && (
               <div className="rounded-md bg-muted/50 p-3 space-y-2">
+                {/* Tab switcher */}
+                <div className="flex gap-1 mb-2">
+                  <button
+                    onClick={() => { setCommentTab("warmup"); setEditing(false); }}
+                    className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
+                      commentTab === "warmup"
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Warmup
+                  </button>
+                  <button
+                    onClick={() => { setCommentTab("promo"); setEditing(false); }}
+                    className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
+                      commentTab === "promo"
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Promotional
+                  </button>
+                </div>
+
+                {/* Comment content */}
                 {editing ? (
                   <>
                     <Textarea
@@ -235,7 +270,7 @@ export function LeadCard({
                         variant="ghost"
                         onClick={() => {
                           setEditing(false);
-                          setEditedComment(lead.draft_comment);
+                          setEditedComment(commentTab === "promo" ? currentDraft : currentWarmup);
                         }}
                       >
                         Cancel
@@ -244,43 +279,58 @@ export function LeadCard({
                   </>
                 ) : (
                   <>
-                    <p className="text-sm whitespace-pre-wrap">
-                      {currentDraft}
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setEditing(true)}
-                        className="gap-1.5 text-xs h-7"
-                      >
-                        <Pencil className="h-3 w-3" />
-                        Edit
-                      </Button>
-                    </div>
-                    <div className="flex items-center gap-2 pt-1">
-                      <Input
-                        placeholder="What would you change?"
-                        value={feedback}
-                        onChange={(e) => setFeedback(e.target.value)}
-                        onKeyDown={(e) => e.key === "Enter" && handleRefine()}
-                        disabled={refining}
-                        className="text-sm h-8"
-                      />
-                      <Button
-                        size="sm"
-                        onClick={handleRefine}
-                        disabled={refining || !feedback.trim()}
-                        className="gap-1.5 h-8 shrink-0"
-                      >
-                        {refining ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
+                    {activeComment ? (
+                      <p className="text-sm whitespace-pre-wrap">
+                        {activeComment}
+                      </p>
+                    ) : (
+                      <p className="text-sm text-muted-foreground italic">
+                        No {commentTab === "promo" ? "promotional" : "warmup"} comment generated
+                      </p>
+                    )}
+                    {activeComment && (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditedComment(activeComment);
+                              setEditing(true);
+                            }}
+                            className="gap-1.5 text-xs h-7"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Edit
+                          </Button>
+                        </div>
+                        {commentTab === "promo" && (
+                          <div className="flex items-center gap-2 pt-1">
+                            <Input
+                              placeholder="What would you change?"
+                              value={feedback}
+                              onChange={(e) => setFeedback(e.target.value)}
+                              onKeyDown={(e) => e.key === "Enter" && handleRefine()}
+                              disabled={refining}
+                              className="text-sm h-8"
+                            />
+                            <Button
+                              size="sm"
+                              onClick={handleRefine}
+                              disabled={refining || !feedback.trim()}
+                              className="gap-1.5 h-8 shrink-0"
+                            >
+                              {refining ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3.5 w-3.5" />
+                              )}
+                              {refining ? "Refining..." : "Refine"}
+                            </Button>
+                          </div>
                         )}
-                        {refining ? "Refining..." : "Refine"}
-                      </Button>
-                    </div>
+                      </>
+                    )}
                   </>
                 )}
               </div>
@@ -288,7 +338,7 @@ export function LeadCard({
 
             {/* Actions row */}
             <div className="flex items-center gap-1.5 pt-1">
-              {currentDraft && lead.status === "new" && (
+              {activeComment && lead.status === "new" && (
                 <Button
                   variant="default"
                   size="sm"
@@ -304,7 +354,7 @@ export function LeadCard({
                   {copied ? "Copied" : "Approve & Copy"}
                 </Button>
               )}
-              {currentDraft && lead.status !== "new" && (
+              {activeComment && lead.status !== "new" && (
                 <Button
                   variant="outline"
                   size="sm"

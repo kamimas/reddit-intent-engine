@@ -106,8 +106,9 @@ class Lead(BaseModel):
     intent_reasoning: str = Field(default="")
     matched_problems: list[str] = Field(default_factory=list)
 
-    # Draft comment
+    # Draft comments
     draft_comment: str = Field(default="")
+    warmup_comment: str = Field(default="", description="Non-promotional version — no product mention")
 
     # Tracking
     status: LeadStatus = Field(default=LeadStatus.NEW)
@@ -196,9 +197,48 @@ class SubredditStats(BaseModel):
     posting_frequency: float = Field(default=0.0, description="Estimated new posts per day")
     lead_density: float = Field(default=0.0, description="leads / posts scanned")
 
+    # Style profile for comment drafting
+    style_note: str = Field(default="", description="How people talk in this sub — slang, tone, language mix. Used by the comment drafter.")
+
     # Anti-retirement
     best_density_ever: float = Field(default=0.0, description="Highest lead_density ever observed")
     best_density_at: Optional[str] = Field(default=None)
+
+
+# ─── Reddit Account ───────────────────────────────────────────────────────────
+
+
+class AccountPhase(str, Enum):
+    WARMUP = "warmup"
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+
+
+class RedditAccount(BaseModel):
+    """Track the state of a Reddit account used for posting."""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    username: str
+    phase: AccountPhase = Field(default=AccountPhase.WARMUP)
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    # Reddit stats (updated via tracker)
+    karma: int = Field(default=0, description="Total karma as last checked")
+    account_age_days: int = Field(default=0, description="Days since Reddit account creation")
+    karma_updated_at: Optional[str] = Field(default=None)
+
+    # Activity counts
+    warmup_comments: int = Field(default=0, description="Non-promotional comments posted for warmup")
+    promotional_comments: int = Field(default=0, description="Comments mentioning Penseum")
+    total_comments: int = Field(default=0, description="All comments posted from this account")
+
+    # Health
+    last_active_at: Optional[str] = Field(default=None, description="Last comment posted")
+    ban_warning: bool = Field(default=False, description="Got a warning from Reddit or automod")
+    banned: bool = Field(default=False, description="Account is banned")
+    banned_at: Optional[str] = Field(default=None)
+    ban_reason: str = Field(default="")
+
+    notes: str = Field(default="", description="Free-text notes about this account")
 
 
 # ─── Monitor Run ──────────────────────────────────────────────────────────────

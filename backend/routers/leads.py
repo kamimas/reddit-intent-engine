@@ -33,6 +33,7 @@ def init_store(store: LeadStore) -> None:
 class LeadUpdate(BaseModel):
     status: Optional[LeadStatus] = None
     draft_comment: Optional[str] = None
+    warmup_comment: Optional[str] = None
 
 
 @router.get("")
@@ -90,7 +91,7 @@ async def update_lead(lead_id: str, body: LeadUpdate):
     if _store is None:
         raise HTTPException(status_code=500, detail="Store not initialized")
 
-    if body.status is None and body.draft_comment is None:
+    if body.status is None and body.draft_comment is None and body.warmup_comment is None:
         raise HTTPException(status_code=400, detail="Nothing to update")
 
     if body.status is not None:
@@ -100,6 +101,11 @@ async def update_lead(lead_id: str, body: LeadUpdate):
 
     if body.draft_comment is not None:
         updated = _store.update_lead_draft_comment(lead_id, body.draft_comment)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+    if body.warmup_comment is not None:
+        updated = _store.update_lead_warmup_comment(lead_id, body.warmup_comment)
         if not updated:
             raise HTTPException(status_code=404, detail="Lead not found")
 

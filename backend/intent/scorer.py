@@ -49,14 +49,13 @@ SCORING_GUIDE = """Scoring guide:
 - 0.0-0.2: Not relevant.
 
 GREEN FLAGS (boost score):
-- Thread has 10+ comments (active discussion, people are engaging)
 - People are naming and comparing specific tools or products
 - Phrases like "best", "recommend", "alternative", "worth it", "pricing", "looking for"
 - Person describes a specific workflow problem, not just a vague feeling
+- Urgency signals: exam coming up, deadline, falling behind, need help NOW
 
 RED FLAGS (drop score to 0.0-0.2):
 - Beginner "what is X" questions (definitional, not buying)
-- Dead threads (0 comments, no engagement)
 - Homework or academic questions
 - Fiction, creative writing, short stories, or hypothetical scenarios
 - Posts sharing artwork, projects, or creative output (not asking for help)

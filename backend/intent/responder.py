@@ -89,6 +89,7 @@ class CommentDrafter:
         subreddit: str,
         intent_reasoning: str,
         matched_problems: list[str],
+        style_note: str = "",
     ) -> Optional[str]:
         """
         Generate a helpful comment for a high-intent Reddit post.
@@ -128,7 +129,7 @@ Specific problems: {', '.join(matched_problems) if matched_problems else 'genera
 
 Write like the people in r/{subreddit} actually talk. Use their vocabulary. If they say "grind" don't say "workflow optimization." If they say "burned out" don't say "experiencing fatigue." Mirror the way the ICP speaks.
 
-## Reply structure (flow naturally between these, don't make them obvious sections)
+{"## Subreddit style guide for r/" + subreddit + chr(10) + style_note + chr(10) if style_note else ""}## Reply structure (flow naturally between these, don't make them obvious sections)
 
 1. DIAGNOSE their problem better than they described it. Restate what they're dealing with in a way that shows you've been there. Not "I understand" but actually naming the specific thing. "yeah the issue isn't the studying itself, it's that you're reviewing without actually testing yourself so nothing sticks"
 
@@ -160,11 +161,11 @@ Vary your sentence lengths. Some short. Some longer where you're explaining some
 
 If they mention a competitor, respect it. Don't trash it. Say what you needed that was different, not what's wrong with theirs.
 
-3 to 5 sentences MAX. Keep it short. Reddit users skim, they don't read essays. Every sentence should earn its place. If you can cut a sentence and the comment still works, cut it.
+Keep it SHORT. 4-6 sentences total across the whole comment. Max 2 sentences per paragraph. Reddit users are ADHD, they skim everything. If a paragraph is longer than 2 sentences, split it. Every sentence must earn its place. If you can cut it and the comment still works, cut it.
 
 ## Formatting
 
-Use blank lines between thoughts to break up the comment. Don't write a wall of text. 2-3 short paragraphs is way more readable than one dense block. But do NOT use markdown bullet points, numbered lists, or headers. Those look like a sales pitch or a how-to article, not a comment. You can use a casual inline list like "for X try A, for Y check out B, i use C for Z" but keep it flowing as a sentence, not formatted as a list.
+MANDATORY: put a blank line between every 1-2 sentences. No paragraph should ever be more than 2 sentences long. The comment should look like 3-4 short chunks with whitespace between them, not a wall of text. Do NOT use markdown bullet points, numbered lists, or headers. Those look like a sales pitch or a how-to article, not a comment. You can use a casual inline list like "for X try A, for Y check out B, i use C for Z" but keep it flowing as a sentence, not formatted as a list.
 
 ## Examples of the right vibe
 
@@ -217,6 +218,97 @@ Write ONLY the comment. No quotes, no labels, no meta commentary."""
 
         except Exception as e:
             logger.error(f"Comment drafting failed: {e}")
+            return None
+
+    async def draft_warmup(
+        self,
+        post_title: str,
+        post_content: str,
+        subreddit: str,
+        intent_reasoning: str,
+        matched_problems: list[str],
+        style_note: str = "",
+    ) -> Optional[str]:
+        """
+        Generate a warmup comment — purely helpful, zero product mention.
+        Used during account warmup phase to build karma and trust.
+        """
+        if not _client:
+            logger.error("No Gemini client — cannot draft warmup comment")
+            return None
+
+        prompt = f"""You are a real person on Reddit. You've dealt with the same problem the poster has. You're giving advice from experience. You are NOT promoting anything. No product mentions, no tool recommendations, no links. Just genuinely help.
+
+## The post you're replying to
+r/{subreddit}
+Title: {post_title}
+Body: {post_content[:1500]}
+
+## What they're struggling with
+{intent_reasoning}
+Specific problems: {', '.join(matched_problems) if matched_problems else 'general relevance'}
+
+## How to write this
+
+Write like the people in r/{subreddit} actually talk. Use their vocabulary. If they say "grind" don't say "workflow optimization." If they say "burned out" don't say "experiencing fatigue." Mirror the way real users in this sub speak.
+
+{"## Subreddit style guide for r/" + subreddit + chr(10) + style_note + chr(10) if style_note else ""}## Reply structure (flow naturally, don't make these obvious sections)
+
+1. DIAGNOSE their problem better than they described it. Restate what they're dealing with in a way that shows you've been there. Not "I understand" but actually naming the specific thing.
+
+2. SHARE what worked for you from your own experience. Be specific. Numbers, timeframes, concrete details. Study techniques, mental frameworks, habits, free resources. No apps, no tools, no products.
+
+3. END with something encouraging or open. "hope that helps" or ask a follow-up question about their situation. Keep it human.
+
+## CRITICAL RULES
+
+DO NOT mention any product, app, tool, or service by name. Not even free ones. Not even competitors. This is a pure advice comment. You are just a student helping another student.
+
+DO NOT recommend any website or link.
+
+## Voice rules
+
+Write like you're typing a quick reply on your phone. Not composing an essay.
+
+NEVER use dashes (no em dashes, no en dashes, no " - " as separators). Use periods, commas, or just start a new sentence.
+
+NEVER use these AI tell phrases: "I understand your frustration", "it's worth noting", "in my experience" (used generically), "I totally get it", "that said", "having said that", "at the end of the day", "to be fair"
+
+NEVER use marketing language: "game-changing", "revolutionary", "powerful", "seamlessly", "streamline", "leverage", "robust", "cutting-edge"
+
+NEVER use exclamation marks.
+
+Vary your sentence lengths. Some short. Some longer where you're explaining something and it just kind of runs on a bit because that's how people actually type. Use lowercase where it feels natural. Contractions always. Do NOT start the comment with the same word or phrase every time. Never open with "honestly". Vary your openings, sometimes jump straight into the topic, sometimes reference something specific from their post, sometimes start mid thought.
+
+Keep it SHORT. 4-6 sentences total across the whole comment. Max 2 sentences per paragraph. Reddit users are ADHD, they skim everything. If a paragraph is longer than 2 sentences, split it. Every sentence must earn its place. If you can cut it and the comment still works, cut it.
+
+## Formatting
+
+MANDATORY: put a blank line between every 1-2 sentences. No paragraph should ever be more than 2 sentences long. The comment should look like 3-4 short chunks with whitespace between them, not a wall of text. Do NOT use markdown bullet points, numbered lists, or headers. Those look like a how-to article, not a comment.
+
+## Output
+Write ONLY the comment. No quotes, no labels, no meta commentary."""
+
+        try:
+            response = await _client.aio.models.generate_content(
+                model=WORKER_MODEL,
+                contents=[
+                    types.Content(
+                        role="user",
+                        parts=[types.Part.from_text(text=prompt)],
+                    ),
+                ],
+                config=_DRAFT_CONFIG,
+            )
+
+            comment = response.text.strip()
+            if comment.startswith('"') and comment.endswith('"'):
+                comment = comment[1:-1]
+
+            return comment
+
+        except Exception as e:
+            logger.error(f"Warmup comment drafting failed: {e}")
             return None
 
     async def refine(
@@ -289,7 +381,7 @@ Vary your sentence lengths. Some short. Some longer where you're explaining some
 
 If they mention a competitor, respect it. Don't trash it. Say what you needed that was different, not what's wrong with theirs.
 
-3 to 5 sentences MAX. Keep it short. Use blank lines between thoughts. Do NOT use markdown bullet points, numbered lists, or headers. You can use a casual inline list but keep it flowing as a sentence.
+Keep it SHORT. 4-6 sentences total. Max 2 sentences per paragraph. MANDATORY: blank line between every 1-2 sentences. No paragraph longer than 2 sentences. Do NOT use markdown bullet points, numbered lists, or headers. You can use a casual inline list but keep it flowing as a sentence.
 
 ## What NOT to write
 

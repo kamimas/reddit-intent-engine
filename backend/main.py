@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.config import settings
 from backend.intent.scheduler import init_monitor, start_scheduler, stop_scheduler
 from backend.intent.store import LeadStore
-from backend.routers import auth, business, leads, monitor, strategy
+from backend.routers import accounts, auth, business, leads, monitor, strategy
 from backend.routers import settings as settings_router
 from backend.routers.auth import require_auth
 
@@ -48,6 +48,7 @@ async def lifespan(app: FastAPI):
     leads.init_store(store)
     monitor.init_store(store)
     settings_router.init_store(store)
+    accounts.init_store(store)
 
     # Init monitor (scheduler uses it)
     init_monitor(
@@ -95,6 +96,7 @@ app.include_router(leads.router, dependencies=[Depends(require_auth)])
 app.include_router(monitor.router, dependencies=[Depends(require_auth)])
 app.include_router(strategy.router, dependencies=[Depends(require_auth)])
 app.include_router(settings_router.router, dependencies=[Depends(require_auth)])
+app.include_router(accounts.router, dependencies=[Depends(require_auth)])
 
 
 @app.get("/api/health")

@@ -66,8 +66,13 @@ def compute_composite_score(
       7d    -> ~0.50
       14d   -> ~0.25
 
-    Engagement bonus:
-      Hot thread (>15 comments)  -> up to 1.08
+    Visibility factor (comment count):
+      0-10 comments   -> 1.0  (high visibility, our comment will be seen)
+      11-30 comments  -> 0.90 (moderate, still worth it)
+      31-60 comments  -> 0.75 (getting crowded)
+      60+ comments    -> 0.60 (buried, low ROI)
+
+    Engagement bonus (upvotes only):
       High upvotes (>50)         -> up to 1.05
       Default                    -> 1.0
     """
@@ -77,14 +82,22 @@ def compute_composite_score(
     # Exponential decay: half-life 7 days / 168 hours (lambda = ln2/168 ≈ 0.00413)
     freshness = math.exp(-0.00413 * age_hours)
 
-    # Engagement bonus (capped)
+    # Visibility penalty: more comments = our reply gets buried
+    if num_comments <= 10:
+        visibility = 1.0
+    elif num_comments <= 30:
+        visibility = 0.90
+    elif num_comments <= 60:
+        visibility = 0.75
+    else:
+        visibility = 0.60
+
+    # Engagement bonus (upvotes only — indicates the post is getting attention)
     engagement = 1.0
-    if num_comments > 15:
-        engagement += min(0.08, num_comments / 500)
     if reddit_score > 50:
         engagement += min(0.05, reddit_score / 2000)
 
-    composite = raw_intent * freshness * engagement
+    composite = raw_intent * freshness * visibility * engagement
     return round(min(1.0, composite), 4)
 
 
@@ -225,22 +238,37 @@ class RedditMonitor:
 
             logger.info(f"High-intent posts: {len(high_intent_posts)}")
 
-            # Draft comments concurrently for high-intent posts
-            async def draft_comment(post: RedditPost, ls: LeadScore) -> tuple[RedditPost, LeadScore, str]:
-                draft = await self.drafter.draft(
-                    post_title=post.title,
-                    post_content=post.content,
-                    subreddit=post.subreddit,
-                    intent_reasoning=ls.reasoning,
-                    matched_problems=ls.matched_problems,
-                )
-                return post, ls, draft or ""
+            # Build subreddit style lookup from strategy
+            sub_style_map = {s.name.lower(): s.style_note for s in strategy.subreddits if s.style_note}
 
-            draft_tasks = [draft_comment(p, ls) for p, ls in high_intent_posts]
+            # Draft both promotional + warmup comments concurrently for high-intent posts
+            async def draft_comments(post: RedditPost, ls: LeadScore) -> tuple[RedditPost, LeadScore, str, str]:
+                style = sub_style_map.get(post.subreddit.lower(), "")
+                promo, warmup = await asyncio.gather(
+                    self.drafter.draft(
+                        post_title=post.title,
+                        post_content=post.content,
+                        subreddit=post.subreddit,
+                        intent_reasoning=ls.reasoning,
+                        matched_problems=ls.matched_problems,
+                        style_note=style,
+                    ),
+                    self.drafter.draft_warmup(
+                        post_title=post.title,
+                        post_content=post.content,
+                        subreddit=post.subreddit,
+                        intent_reasoning=ls.reasoning,
+                        matched_problems=ls.matched_problems,
+                        style_note=style,
+                    ),
+                )
+                return post, ls, promo or "", warmup or ""
+
+            draft_tasks = [draft_comments(p, ls) for p, ls in high_intent_posts]
             draft_results = await asyncio.gather(*draft_tasks)
 
             # Save leads (apply composite scoring with time decay)
-            for post, lead_score, draft in draft_results:
+            for post, lead_score, draft, warmup in draft_results:
                 composite = compute_composite_score(
                     raw_intent=lead_score.intent_score,
                     post_created_utc=post.created_utc,
@@ -269,6 +297,7 @@ class RedditMonitor:
                     intent_reasoning=lead_score.reasoning,
                     matched_problems=lead_score.matched_problems,
                     draft_comment=draft,
+                    warmup_comment=warmup,
                     found_by_query=post.found_by,
                     monitor_run_id=run.id,
                 )

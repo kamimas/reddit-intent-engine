@@ -14,6 +14,7 @@ export interface Lead {
   intent_reasoning: string;
   matched_problems: string[];
   draft_comment: string;
+  warmup_comment: string;
   status: string;
   found_at: string;
   found_by_query: string;

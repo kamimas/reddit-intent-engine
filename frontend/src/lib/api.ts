@@ -139,7 +139,7 @@ export async function getLeadStats() {
 
 export async function updateLead(
   leadId: string,
-  data: { status?: string; draft_comment?: string }
+  data: { status?: string; draft_comment?: string; warmup_comment?: string }
 ) {
   return fetchAPI<{ ok: boolean }>(`/api/leads/${leadId}`, {
     method: "PATCH",
